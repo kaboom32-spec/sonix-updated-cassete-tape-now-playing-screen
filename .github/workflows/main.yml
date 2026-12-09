@@ -22,17 +22,29 @@ jobs:
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
             libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3
 
-      - name: Unpack the tape files
+      - name: Find the tape files
         run: |
-          [ -d tape-alt ] || unzip -q tape-alt.zip
-          ls tape-alt
+          echo "--- repo root:"; ls -la
+          rm -rf /tmp/tape-unz && mkdir /tmp/tape-unz
+          if [ -f tape-alt.zip ]; then unzip -q -o tape-alt.zip -d /tmp/tape-unz; fi
+          APPLY=$(find /tmp/tape-unz . -name apply.sh -not -path './.git/*' 2>/dev/null | head -1)
+          if [ -z "$APPLY" ]; then
+            echo "ERROR: apply.sh was not found. What is in the repo:"
+            find . -maxdepth 3 -not -path './.git/*' | head -80
+            exit 1
+          fi
+          echo "TAPE=$(dirname "$APPLY")" >> "$GITHUB_ENV"
+          echo "tape files are in: $(dirname "$APPLY")"
+          cat "$(dirname "$APPLY")/VERSION" || true
 
       - name: Add the tape screen to the source
-        run: bash tape-alt/apply.sh
+        run: bash "$TAPE/apply.sh"
 
       - name: Show why a patch did not fit
         if: failure()
-        run: for f in /tmp/tape_patch_*.log; do echo "=== $f"; cat "$f"; done
+        run: |
+          ls /tmp/tape_patch_*.log > /dev/null 2>&1 || { echo "(no patch logs: the failure was in an earlier step)"; exit 0; }
+          for f in /tmp/tape_patch_*.log; do echo "=== $f"; cat "$f"; done
 
       - name: Streaming keys (not needed, only so the build has something to compile in)
         run: |
@@ -56,7 +68,7 @@ jobs:
           git log -1 --format='source commit: %h %cd'
 
       - name: Build the image
-        run: bash tape-alt/build_image.sh work/base.upt
+        run: bash "$TAPE/build_image.sh" work/base.upt
 
       - name: Publish
         env:
