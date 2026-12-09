@@ -1,0 +1,21 @@
+--- sonix-player/src/gui/shell/popover.c	2026-11-26 23:38:02.000000000 +1100
++++ ../../proj/sonix-player/src/gui/shell/popover.c	2026-12-09 09:57:04.714822170 +1100
+@@ -3,6 +3,7 @@
+ #include <string.h>
+ 
+ #include "src/gui/fonts/fonts.h"
++#include "src/gui/nowplaying/tape.h"
+ #include "src/gui/shell/icons.h"
+ #include "src/gui/shell/theme.h"
+ #include "src/system/core/lang.h"
+@@ -81,6 +82,10 @@
+ 	if (!veil || !items || count <= 0) {
+ 		return;
+ 	}
++	// The tape's menu key: its menu comes up over the tape instead.
++	if (tape_menu_take(anchor, items, count)) {
++		return;
++	}
+ 	if (count > POPOVER_MAX_ITEMS) {
+ 		count = POPOVER_MAX_ITEMS;
+ 	}
