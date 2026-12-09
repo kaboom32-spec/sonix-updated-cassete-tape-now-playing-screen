@@ -1,0 +1,60 @@
+--- sonix-player/src/gui/settings/appearance.c	2026-11-26 23:38:02.000000000 +1100
++++ ../../proj/sonix-player/src/gui/settings/appearance.c	2026-12-08 23:34:55.790349037 +1100
+@@ -1,3 +1,4 @@
++#include "src/gui/nowplaying/tape.h"
+ #include "appearance.h"
+ 
+ #include <stdint.h>
+@@ -25,6 +26,8 @@
+ static lv_obj_t *battery_percent_toggle;
+ static lv_obj_t *statusbar_always_toggle;
+ static lv_obj_t *rounded_corners_toggle;
++static lv_obj_t *tape_enable_toggle;
++static lv_obj_t *tape_keys_toggle;
+ static lv_obj_t *text_size_pill[2]; // normal / large
+ // The status bar draws the battery either way; this setting is only about the
+ // number beside it, and is on by default.
+@@ -51,6 +54,18 @@
+ 
+ // The accent's hue spread over the backgrounds and cards. theme_set_dynamic_tint
+ // repaints the interface itself, including this page.
++// The tape as an alternative Now Playing page: made or taken away at once.
++static void tape_enable_cb(lv_event_t *e) {
++	(void)e;
++	tape_set_enabled(lv_obj_has_state(tape_enable_toggle, LV_STATE_CHECKED));
++}
++
++// The tape's own row of five keys, as well as the keys on the tape itself.
++static void tape_keys_cb(lv_event_t *e) {
++	(void)e;
++	tape_set_key_row(lv_obj_has_state(tape_keys_toggle, LV_STATE_CHECKED));
++}
++
+ static void dynamic_tint_cb(lv_event_t *e) {
+ 	(void)e;
+ 	theme_set_dynamic_tint(lv_obj_has_state(tint_toggle, LV_STATE_CHECKED));
+@@ -352,6 +367,24 @@
+ 		lv_obj_add_state(rounded_corners_toggle, LV_STATE_CHECKED);
+ 	}
+ 
++	// The cassette Now Playing as an alternative to the stock page (off by default).
++	settingsrow_toggle(container, "appearance_tape", &tape_enable_toggle, tape_enable_cb);
++	if (tape_enabled()) {
++		lv_obj_add_state(tape_enable_toggle, LV_STATE_CHECKED);
++	}
++
++	// The cassette Now Playing: a row of keys under a smaller tape.
++	settingsrow_toggle(container, "appearance_tape_keys", &tape_keys_toggle, tape_keys_cb);
++	if (tape_key_row()) {
++		lv_obj_add_state(tape_keys_toggle, LV_STATE_CHECKED);
++	}
++	lv_obj_t *tape_note = lv_label_create(container);
++	lv_label_set_long_mode(tape_note, LV_LABEL_LONG_WRAP);
++	lv_obj_set_width(tape_note, lv_pct(100));
++	lv_obj_add_style(tape_note, &theme_style_text_dim, 0);
++	lv_obj_set_style_text_font(tape_note, &font_ui_22, 0);
++	lv_label_set_text(tape_note, tr("appearance_tape_keys_note"));
++
+ 	refresh_buttons();
+ 	refresh_clock_buttons();
+ 	refresh_accent_buttons();

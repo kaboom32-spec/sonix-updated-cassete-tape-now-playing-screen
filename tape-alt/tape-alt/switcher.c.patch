@@ -1,0 +1,27 @@
+--- sonix-player/src/gui/shell/switcher.c	2026-11-26 23:38:02.000000000 +1100
++++ ../../proj/sonix-player/src/gui/shell/switcher.c	2026-12-08 17:58:31.308649525 +1100
+@@ -1,4 +1,5 @@
+ #include "switcher.h"
++#include "src/gui/nowplaying/tape.h"
+ 
+ #include <stdio.h>
+ 
+@@ -740,7 +741,8 @@
+ 		return;
+ 	}
+ 	if (player_sheet_is_open()) {
+-		lv_obj_set_hidden(back_btn, false);
++		// The tape has no chevron: it is pushed away with a swipe, like a sheet.
++		lv_obj_set_hidden(back_btn, tape_shown());
+ 		return;
+ 	}
+ 	if (page_has_no_chevron(lv_screen_active())) {
+@@ -764,7 +766,7 @@
+ 	if (chevron_forced_hidden) {
+ 		lv_obj_set_hidden(back_btn, true);
+ 	} else if (in_player) {
+-		lv_obj_set_hidden(back_btn, false);
++		lv_obj_set_hidden(back_btn, tape_shown());
+ 	} else if (page_has_no_chevron(lv_screen_active())) {
+ 		lv_obj_set_hidden(back_btn, true);
+ 	}

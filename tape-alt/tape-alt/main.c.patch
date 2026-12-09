@@ -1,0 +1,137 @@
+--- sonix-player/src/main.c	2026-11-26 23:38:02.000000000 +1100
++++ ../../proj/sonix-player/src/main.c	2026-12-08 20:18:33.204289788 +1100
+@@ -1332,7 +1332,21 @@
+ static lv_display_t *fb_display;   // the page-flipping display, NULL on the fallback
+ static lv_indev_t *fb_touch;	   // so the calibration can be flipped with the screen
+ static bool fb_rotated;
+-static uint8_t *rot_page;		   // the RAM page LVGL draws into while rotated
++static uint8_t *rot_page;		   // the RAM page LVGL draws into while rotated -- or always, with fb_shadow
++
++// LVGL always draws into the RAM page and only finished pixels are copied to
++// the framebuffer page that is not on screen (unturned, or turned with the
++// rotation setting). Drawing straight into the mapped pages let a frame be
++// drawn into the page still being scanned out: FBIOPAN_DISPLAY only latches at
++// the next vsync, and the refresh timer (16 ms) drifts against the panel's
++// (~16.7 ms), so now and then the next frame began in the visible page and
++// the panel showed it half drawn -- a black square, for one frame, wherever an
++// animation was being repainted over the black backdrop.
++static bool fb_shadow;
++// FBIO_WAITFORVSYNC after the pan, so the copy into the next hidden page never
++// lands in the one still on screen. Dropped for good the first time the driver
++// says no.
++static bool fb_vsync_wait = true;
+ 
+ // What this frame touched, and what each framebuffer page has not been given
+ // yet (a bounding box each -- cheap, and a frame's damage is one region in
+@@ -1396,10 +1410,25 @@
+ 	}
+ }
+ 
++// The same, the right way up.
++static void blit_straight(uint16_t *dst, const uint16_t *src, const lv_area_t *area, int32_t width, int32_t height) {
++	int32_t x1 = area->x1 < 0 ? 0 : area->x1;
++	int32_t y1 = area->y1 < 0 ? 0 : area->y1;
++	int32_t x2 = area->x2 >= width ? width - 1 : area->x2;
++	int32_t y2 = area->y2 >= height ? height - 1 : area->y2;
++	if (x2 < x1) {
++		return;
++	}
++	size_t bytes = (size_t)(x2 - x1 + 1) * sizeof(uint16_t);
++	for (int32_t y = y1; y <= y2; y++) {
++		memcpy(dst + (size_t)y * width + x1, src + (size_t)y * width + x1, bytes);
++	}
++}
++
+ static void fb_pan_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px) {
+ 	bool second_page;
+ 
+-	if (fb_rotated) {
++	if (fb_rotated || fb_shadow) {
+ 		// Collect this frame's damage; the copy happens once, on the last
+ 		// area, into the page that is NOT on screen.
+ 		area_merge(&rot_frame_dirty, area);
+@@ -1416,8 +1445,12 @@
+ 		area_merge(&redraw, &rot_frame_dirty);
+ 
+ 		if (!area_is_empty(&redraw)) {
+-			blit_rotated_180((uint16_t *)(fb_mem + (second_page ? fb_page_size : 0)), (const uint16_t *)px, &redraw,
+-							 (int32_t)fb_var.xres, (int32_t)fb_var.yres);
++			uint16_t *page = (uint16_t *)(fb_mem + (second_page ? fb_page_size : 0));
++			if (fb_rotated) {
++				blit_rotated_180(page, (const uint16_t *)px, &redraw, (int32_t)fb_var.xres, (int32_t)fb_var.yres);
++			} else {
++				blit_straight(page, (const uint16_t *)px, &redraw, (int32_t)fb_var.xres, (int32_t)fb_var.yres);
++			}
+ 		}
+ 
+ 		area_clear(&rot_page_pending[target]);
+@@ -1436,6 +1469,20 @@
+ 				perror("fb: FBIOPAN_DISPLAY");
+ 				warned = true;
+ 			}
++		} else if (fb_vsync_wait && power_screen_is_on()) {
++			// Only with the panel lit: a dark panel may never signal a vsync.
++			// Until the pan has latched the page just left is still on screen.
++			__u32 crtc = 0;
++			if (ioctl(fb_fd, FBIO_WAITFORVSYNC, &crtc) < 0) {
++				perror("fb: FBIO_WAITFORVSYNC (not waiting for vsync from now on)");
++				fb_vsync_wait = false;
++			} else {
++				static bool said;
++				if (!said) {
++					printf("fb: waiting for vsync after each page flip\n");
++					said = true;
++				}
++			}
+ 		}
+ 	}
+ 	lv_display_flush_ready(disp);
+@@ -1509,8 +1556,21 @@
+ 	}
+ 
+ 	lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+-	lv_display_set_buffers(disp, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
+-						   LV_DISPLAY_RENDER_MODE_DIRECT);
++	// Drawn in RAM and copied: see fb_shadow. Straight into the pages only if
++	// there is no memory for the RAM page.
++	rot_page = malloc(fb_page_size);
++	if (rot_page) {
++		memset(rot_page, 0, fb_page_size);
++		area_clear(&rot_frame_dirty);
++		area_set_full(&rot_page_pending[0]);
++		area_set_full(&rot_page_pending[1]);
++		lv_display_set_buffers(disp, rot_page, NULL, (uint32_t)fb_page_size, LV_DISPLAY_RENDER_MODE_DIRECT);
++		fb_shadow = true;
++	} else {
++		fprintf(stderr, "fb: no memory for the drawing page; drawing straight into the framebuffer\n");
++		lv_display_set_buffers(disp, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
++							   LV_DISPLAY_RENDER_MODE_DIRECT);
++	}
+ 	lv_display_set_flush_cb(disp, fb_pan_flush_cb);
+ 	fb_display = disp;
+ 
+@@ -1642,7 +1702,9 @@
+ 			fprintf(stderr, "fb: no memory for the rotated page (%zu bytes)\n", fb_page_size);
+ 			return;
+ 		}
+-		memset(rot_page, 0, fb_page_size);
++		if (!fb_shadow) {
++			memset(rot_page, 0, fb_page_size);
++		}
+ 
+ 		// Both framebuffer pages still hold the picture the right way up, so
+ 		// they each owe a full frame.
+@@ -1652,6 +1714,13 @@
+ 
+ 		lv_display_set_buffers(fb_display, rot_page, NULL, (uint32_t)fb_page_size, LV_DISPLAY_RENDER_MODE_DIRECT);
+ 		fb_rotated = true;
++	} else if (fb_shadow) {
++		// The RAM page stays: only the copy stops turning. Both framebuffer
++		// pages hold the turned picture and owe a full frame each.
++		area_clear(&rot_frame_dirty);
++		area_set_full(&rot_page_pending[0]);
++		area_set_full(&rot_page_pending[1]);
++		fb_rotated = false;
+ 	} else {
+ 		lv_display_set_buffers(fb_display, fb_mem, fb_mem + fb_page_size, (uint32_t)fb_page_size,
+ 							   LV_DISPLAY_RENDER_MODE_DIRECT);

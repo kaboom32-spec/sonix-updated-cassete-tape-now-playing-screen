@@ -1,0 +1,121 @@
+--- sonix-player/src/gui/nowplaying/coverloader.c	2026-11-26 23:38:02.000000000 +1100
++++ ../../proj/sonix-player/src/gui/nowplaying/coverloader.c	2026-12-09 09:55:59.774803472 +1100
+@@ -78,6 +78,15 @@
+ 	bool pending;
+ } prefetch_job;
+ 
++// The tape's look ahead (coverloader_request_ahead()).
++static struct {
++	char path[512];
++	int w, h;
++	uint32_t generation;
++	bool pending, running, done, found;
++	cover_image_t cover;
++} ahead_job;
++
+ static dual_job_t player_job;
+ static dual_job_t saver_job;
+ 
+@@ -195,7 +204,7 @@
+ 
+ 		while (next_pending() < 0 && !(id_on_worker && player_id_job.pending && !player_id_job.running) &&
+ 			   !(player_job.pending && !player_job.running) && !(saver_job.pending && !saver_job.running) &&
+-			   !prefetch_job.pending && !album_preload.pending) {
++			   !prefetch_job.pending && !album_preload.pending && !(ahead_job.pending && !ahead_job.running)) {
+ 			pthread_cond_wait(&wakeup, &lock);
+ 		}
+ 
+@@ -221,6 +230,40 @@
+ 			run_dual_job(&saver_job, cover_load_screensaver_images); // returns unlocked
+ 			continue;
+ 		}
++		if (index < 0 && ahead_job.pending && !ahead_job.running) {
++			// The tape's guess at what comes next, kept for it: like the
++			// prefetch below, and a step ahead of it.
++			char path[sizeof(ahead_job.path)];
++			memcpy(path, ahead_job.path, sizeof(path));
++			int w = ahead_job.w, h = ahead_job.h;
++			uint32_t generation = ahead_job.generation;
++			ahead_job.pending = false;
++			ahead_job.running = true;
++			pthread_mutex_unlock(&lock);
++			cover_image_t cover;
++			memset(&cover, 0, sizeof(cover));
++			bool found = cover_load_player_images(path, w, h, &cover, 0, 0, NULL);
++			pthread_mutex_lock(&lock);
++			ahead_job.running = false;
++			if (ahead_job.generation != generation) {
++				cover_free(&cover);
++			} else {
++				if (ahead_job.done) {
++					cover_free(&ahead_job.cover);
++				}
++				ahead_job.done = true;
++				ahead_job.found = found && cover.pixels;
++				ahead_job.cover = cover;
++				if (!ahead_job.found) {
++					cover_free(&ahead_job.cover);
++					memset(&ahead_job.cover, 0, sizeof(ahead_job.cover));
++				} else {
++					ahead_job.cover.dsc.data = ahead_job.cover.pixels;
++				}
++			}
++			pthread_mutex_unlock(&lock);
++			continue;
++		}
+ 		if (index < 0 && prefetch_job.pending) {
+ 			// Last of all: a guess at what comes next, wanted by nobody yet.
+ 			char path[sizeof(prefetch_job.path)];
+@@ -579,3 +622,52 @@
+ 	dual_discard(&saver_job);
+ 	pthread_mutex_unlock(&lock);
+ }
++
++void coverloader_request_ahead(const char *path, int cover_w, int cover_h) {
++	if (!path || !path[0] || cover_w <= 0 || cover_h <= 0) {
++		return;
++	}
++	pthread_mutex_lock(&lock);
++	ahead_job.generation++;
++	if (ahead_job.done) {
++		cover_free(&ahead_job.cover);
++		memset(&ahead_job.cover, 0, sizeof(ahead_job.cover));
++		ahead_job.done = false;
++	}
++	snprintf(ahead_job.path, sizeof(ahead_job.path), "%s", path);
++	ahead_job.w = cover_w;
++	ahead_job.h = cover_h;
++	ahead_job.pending = true;
++	pthread_cond_signal(&wakeup);
++	pthread_mutex_unlock(&lock);
++}
++
++bool coverloader_take_ahead(cover_image_t *cover, char *path, size_t path_size, bool *finished) {
++	if (finished) {
++		*finished = false;
++	}
++	if (!cover) {
++		return false;
++	}
++	pthread_mutex_lock(&lock);
++	if (!ahead_job.done) {
++		pthread_mutex_unlock(&lock);
++		return false;
++	}
++	if (finished) {
++		*finished = true;
++	}
++	if (path && path_size) {
++		snprintf(path, path_size, "%s", ahead_job.path);
++	}
++	bool found = ahead_job.found;
++	if (found) {
++		*cover = ahead_job.cover;
++		cover->dsc.data = cover->pixels;
++	}
++	ahead_job.done = false;
++	ahead_job.found = false;
++	memset(&ahead_job.cover, 0, sizeof(ahead_job.cover));
++	pthread_mutex_unlock(&lock);
++	return found;
++}
