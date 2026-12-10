@@ -18,7 +18,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y build-essential git pkg-config wget texinfo bison flex patch unzip xz-utils bzip2 \
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
-            libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3
+            libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3 \
+            libtool libtool-bin autoconf automake m4 gettext help2man gawk curl zlib1g-dev libisl-dev libncurses-dev
 
       - name: Find the tape files
         run: |
@@ -61,20 +62,20 @@ jobs:
             sonix-player/rockbox-toolchain
             sonix-player/freetype-target
             sonix-player/audio-target
-          key: sonix-target-deps-v1-${{ hashFiles('sonix-player/rockboxdev/**') }}
+          key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
       - name: Build the player
         run: make -C sonix-player target -j$(nproc)
 
       - name: Save the compiler for next time
-        if: always() && steps.toolcache.outputs.cache-hit != 'true'
+        if: always() && steps.toolcache.outputs.cache-hit != 'true' && hashFiles('sonix-player/audio-target/**/libwavpack*.a') != ''
         uses: actions/cache/save@v4
         with:
           path: |
             sonix-player/rockbox-toolchain
             sonix-player/freetype-target
             sonix-player/audio-target
-          key: sonix-target-deps-v1-${{ hashFiles('sonix-player/rockboxdev/**') }}
+          key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
       - name: Download the base image
         env:
