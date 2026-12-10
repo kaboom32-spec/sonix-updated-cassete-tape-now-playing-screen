@@ -110,11 +110,5 @@ jobs:
           gh release create "tape-${{ github.run_number }}" out/r1.upt \
             --title "R1 with the tape screen (build ${{ github.run_number }})" \
             --notes "Copy r1.upt to the root of the R1's SD card and update from the player. Tape Now Playing is under Settings > Appearance."
-- name: GTK for Windows
-  # You may pin to the exact commit or the version.
-  # uses: yjpictures/GTK-Windows@c3dadab403dfd8d4be7a31929b9e4dc38faff5c1
-  uses: yjpictures/GTK-Windows@v1.0.0
-  with:
-    # The release tag to use. Default is 2022-01-04.
-    release: # default is 2022-01-04çc 
+- 
 # END OF FILE - nothing should be below this line
