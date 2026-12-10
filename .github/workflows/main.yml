@@ -81,4 +81,110 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: r1-tape
+          path: out/r1.uptname: Build R1 with the tape screen
+on:
+  workflow_dispatch:
+    inputs:
+      base_tag:
+        description: "Release of josephmalam/sonix-visualiser to use as the base (leave empty for the latest)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential git pkg-config wget texinfo bison flex patch unzip xz-utils bzip2 \
+            libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
+            libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3
+
+      - name: Find the tape files
+        run: |
+          echo "--- repo root:"; ls -la
+          rm -rf /tmp/tape-unz && mkdir /tmp/tape-unz
+          if [ -f tape-alt.zip ]; then unzip -q -o tape-alt.zip -d /tmp/tape-unz; fi
+          APPLY=$(find /tmp/tape-unz . -name apply.sh -not -path './.git/*' 2>/dev/null | head -1)
+          if [ -z "$APPLY" ]; then
+            echo "ERROR: apply.sh was not found. What is in the repo:"
+            find . -maxdepth 3 -not -path './.git/*' | head -80
+            exit 1
+          fi
+          echo "TAPE=$(dirname "$APPLY")" >> "$GITHUB_ENV"
+          echo "tape files are in: $(dirname "$APPLY")"
+          cat "$(dirname "$APPLY")/VERSION" || true
+
+      - name: Add the tape screen to the source
+        run: bash "$TAPE/apply.sh"
+
+      - name: Show why a patch did not fit
+        if: failure()
+        run: |
+          ls /tmp/tape_patch_*.log > /dev/null 2>&1 || { echo "(no patch logs: the failure was in an earlier step)"; exit 0; }
+          for f in /tmp/tape_patch_*.log; do echo "=== $f"; cat "$f"; done
+
+      - name: How the Makefile finds its source files
+        run: grep -n -E "wildcard|find |SRCS|SOURCES" sonix-player/Makefile | head -20 || true
+
+      - name: Streaming keys (not needed, only so the build has something to compile in)
+        working-directory: sonix-player
+        run: |
+          [ -f streaming-keys.ini ] || cp streaming-keys.ini.example streaming-keys.ini || true
+          python3 tools/seal_streamkeys.py seal || echo "(sealing did not run; fine if the build below still works)"
+
+      - name: Restore the saved compiler
+        id: toolcache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            sonix-player/rockbox-toolchain
+            sonix-player/freetype-target
+            sonix-player/audio-target
+          key: sonix-target-deps-v1-${{ hashFiles('sonix-player/rockboxdev/**') }}
+
+      - name: Build the player
+        run: make -C sonix-player target -j$(nproc)
+
+      - name: Save the compiler for next time
+        if: always() && steps.toolcache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            sonix-player/rockbox-toolchain
+            sonix-player/freetype-target
+            sonix-player/audio-target
+          key: sonix-target-deps-v1-${{ hashFiles('sonix-player/rockboxdev/**') }}
+
+      - name: Download the base image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p work
+          TAG="${{ inputs.base_tag }}"
+          gh release view $TAG --repo josephmalam/sonix-visualiser --json tagName,publishedAt,assets \
+            --jq '"base release: \(.tagName) \(.publishedAt)", (.assets[] | "  asset: \(.name) \(.size)")'
+          gh release download $TAG --repo josephmalam/sonix-visualiser --pattern 'r1*.upt' --dir work --clobber
+          mv work/r1*.upt work/base.upt
+          git log -1 --format='source commit: %h %cd'
+
+      - name: Build the image
+        run: bash "$TAPE/build_image.sh" work/base.upt
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "tape-${{ github.run_number }}" out/r1.upt \
+            --title "R1 with the tape screen (build ${{ github.run_number }})" \
+            --notes "Copy r1.upt to the root of the R1's SD card and update from the player. Tape Now Playing is under Settings > Appearance."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: r1-tape
           path: out/r1.upt
