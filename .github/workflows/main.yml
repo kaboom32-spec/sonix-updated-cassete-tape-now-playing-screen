@@ -20,7 +20,7 @@ jobs:
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
             libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3 \
             libtool libtool-bin autoconf automake m4 gettext help2man gawk curl zlib1g-dev libisl-dev libncurses-dev \
-            python-is-python3 libglib2.0-dev libglib2.0-dev-bin libffi-dev libpcre3-dev xsltproc gtk-doc-tools
+            python-is-python3 libglib2.0-dev libglib2.0-dev-bin libffi-dev libpcre3-dev xsltproc
 
       - name: Find the tape files
         run: |
@@ -76,7 +76,7 @@ jobs:
           echo "=== newest compiler log: $L"
           tail -n 70 "$L" || true
           echo "=== lines with error in the compiler logs:"
-          grep -n "error" "$L" 2>/dev/null | tail -15 || true
+          grep -n "error" $D/*.log 2>/dev/null | tail -15 || true
 
       - name: Save the compiler for next time
         if: always() && steps.toolcache.outputs.cache-hit != 'true' && hashFiles('sonix-player/audio-target/**/libwavpack*.a') != ''
@@ -117,5 +117,7 @@ jobs:
   with:
     # The release tag to use. Default is 2022-01-04.
     release: # default is 2022-01-04
-- 
+            
+  
+
 # END OF FILE - nothing should be below this line
