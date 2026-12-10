@@ -1,3 +1,4 @@
+yaml
 name: Build R1 with the tape screen
 on:
   workflow_dispatch:
@@ -19,7 +20,8 @@ jobs:
           sudo apt-get install -y build-essential git pkg-config wget texinfo bison flex patch unzip xz-utils bzip2 \
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
             libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3 \
-            libtool libtool-bin autoconf automake m4 gettext help2man gawk curl zlib1g-dev libisl-dev libncurses-dev
+            libtool libtool-bin autoconf automake m4 gettext help2man gawk curl zlib1g-dev libisl-dev libncurses-dev \
+            python-is-python3 libglib2.0-dev libglib2.0-dev-bin libffi-dev libpcre3-dev xsltproc
 
       - name: Find the tape files
         run: |
@@ -66,6 +68,16 @@ jobs:
 
       - name: Build the player
         run: make -C sonix-player target -j$(nproc)
+
+      - name: Show why the compiler build failed
+        if: failure()
+        run: |
+          D=sonix-player/tmp/rbdev-build
+          L=$(ls -t $D/*.log 2>/dev/null | head -1)
+          echo "=== newest compiler log: $L"
+          tail -n 70 "$L" || true
+          echo "=== lines with error in the compiler logs:"
+          grep -n "error" $D/*.log 2>/dev/null | tail -15 || true
 
       - name: Save the compiler for next time
         if: always() && steps.toolcache.outputs.cache-hit != 'true' && hashFiles('sonix-player/audio-target/**/libwavpack*.a') != ''
