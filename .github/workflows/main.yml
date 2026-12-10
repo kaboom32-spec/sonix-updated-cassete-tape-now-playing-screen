@@ -112,8 +112,4 @@ jobs:
             --title "R1 with the tape screen (build ${{ github.run_number }})" \
             --notes "Copy r1.upt to the root of the R1's SD card and update from the player. Tape Now Playing is under Settings > Appearance."
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: r1-tape
-          path: out/r1.upt
-          path: out/r1.upt
+# END OF FILE - nothing should be below this line
