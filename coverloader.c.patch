@@ -1,10 +1,12 @@
---- sonix-player/src/gui/nowplaying/coverloader.c	2026-11-26 23:38:02.000000000 +1100
-+++ ../../proj/sonix-player/src/gui/nowplaying/coverloader.c	2026-12-09 09:55:59.774803472 +1100
-@@ -78,6 +78,15 @@
+diff --git sonix-player/src/gui/nowplaying/coverloader.c sonix-player/src/gui/nowplaying/coverloader.c
+index 3a846d4..5d22a12 100755
+--- sonix-player/src/gui/nowplaying/coverloader.c
++++ sonix-player/src/gui/nowplaying/coverloader.c
+@@ -84,6 +84,15 @@ static struct prefetch_request {
  	bool pending;
  } prefetch_job;
  
-+// The tape's look ahead (coverloader_request_ahead()).
++// A next-track cover that the tape can take and display later.
 +static struct {
 +	char path[512];
 +	int w, h;
@@ -14,24 +16,22 @@
 +} ahead_job;
 +
  static dual_job_t player_job;
- static dual_job_t saver_job;
- 
-@@ -195,7 +204,7 @@
+ static dual_job_t album_preload;
+ // A track selected while its album is decoding can claim that work.
+@@ -315,7 +324,7 @@ static void *worker(void *arg) {
  
  		while (next_pending() < 0 && !(id_on_worker && player_id_job.pending && !player_id_job.running) &&
  			   !(player_job.pending && !player_job.running) && !(saver_job.pending && !saver_job.running) &&
--			   !prefetch_job.pending) {
-+			   !prefetch_job.pending && !(ahead_job.pending && !ahead_job.running)) {
+-			   !prefetch_job.pending && !album_preload.pending) {
++			   !prefetch_job.pending && !album_preload.pending && !(ahead_job.pending && !ahead_job.running)) {
  			pthread_cond_wait(&wakeup, &lock);
  		}
  
-@@ -221,6 +230,40 @@
- 			run_dual_job(&saver_job, cover_load_screensaver_images); // returns unlocked
+@@ -345,6 +354,37 @@ static void *worker(void *arg) {
+ 			run_dual_job(&album_preload, NULL); // returns unlocked
  			continue;
  		}
 +		if (index < 0 && ahead_job.pending && !ahead_job.running) {
-+			// The tape's guess at what comes next, kept for it: like the
-+			// prefetch below, and a step ahead of it.
 +			char path[sizeof(ahead_job.path)];
 +			memcpy(path, ahead_job.path, sizeof(path));
 +			int w = ahead_job.w, h = ahead_job.h;
@@ -39,8 +39,7 @@
 +			ahead_job.pending = false;
 +			ahead_job.running = true;
 +			pthread_mutex_unlock(&lock);
-+			cover_image_t cover;
-+			memset(&cover, 0, sizeof(cover));
++			cover_image_t cover = {0};
 +			bool found = cover_load_player_images(path, w, h, &cover, 0, 0, NULL);
 +			pthread_mutex_lock(&lock);
 +			ahead_job.running = false;
@@ -64,9 +63,9 @@
 +			continue;
 +		}
  		if (index < 0 && prefetch_job.pending) {
- 			// Last of all: a guess at what comes next, wanted by nobody yet.
- 			char path[sizeof(prefetch_job.path)];
-@@ -579,3 +622,52 @@
+ 			struct prefetch_request job = prefetch_job;
+ 			prefetch_job.pending = false;
+@@ -812,3 +852,52 @@ void coverloader_release_screensaver(void) {
  	dual_discard(&saver_job);
  	pthread_mutex_unlock(&lock);
  }
