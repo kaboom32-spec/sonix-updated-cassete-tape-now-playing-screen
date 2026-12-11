@@ -661,7 +661,7 @@ build_one() {
 	KERNEL_NEW="$KERNEL_DIR/xImage-$MODEL_DIR"
 
 	step "[$MODEL_NAME] building the filesystem"
-	mksquashfs "$SQUASH_DIR" "$ROOTFS_NEW" -comp lzo -all-root > /dev/null
+	mksquashfs "$SQUASH_DIR" "$ROOTFS_NEW" -comp xz -b 131072 -no-xattrs -all-root > /dev/null
 
 	ORIGINAL_SUM="$(get_md5 "$ROOTFS_NEW")"
 	SIZE="$(get_size "$ROOTFS_NEW")"
@@ -669,7 +669,7 @@ build_one() {
 	STOCK_ROOTFS_SIZE="$(grep -A 3 'img_name=rootfs.squashfs' "$OTA_DIR/ota_update.in" | grep 'img_size' | cut -d= -f2 | tr -d '\r ')"
 	[ -n "$STOCK_ROOTFS_SIZE" ] || die "cannot read the stock rootfs size from ota_update.in."
 	if [ "$SIZE" -gt "$STOCK_ROOTFS_SIZE" ]; then
-		warn "new rootfs ($SIZE bytes) is larger than the stock payload ($STOCK_ROOTFS_SIZE bytes); this is not a partition-capacity measurement."
+		die "new rootfs ($SIZE bytes) exceeds the stock rootfs payload ($STOCK_ROOTFS_SIZE bytes); refusing to create an oversized update."
 	else
 		say "    rootfs is within the stock payload size ($STOCK_ROOTFS_SIZE bytes)"
 	fi
