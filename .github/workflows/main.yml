@@ -6,11 +6,12 @@ on:
     paths:
       - ".github/workflows/main.yml"
       - "tape-alt.zip"
-      - "tape-alt/**"
       - "sonix-player/**"
       - "sonix-packer/**"
-      - "apply.sh"
+      - "assets/**"
+      - "src/**"
       - "*.patch"
+      - "apply.sh"
       - "lang_add.sh"
 
 permissions:
@@ -38,6 +39,8 @@ jobs:
       - name: Find and apply the tape patch
         shell: bash
         run: |
+          set -euo pipefail
+
           mkdir -p /tmp/tape-unz
           if [[ -f tape-alt.zip ]]; then
             unzip -q -o tape-alt.zip -d /tmp/tape-unz
@@ -57,7 +60,7 @@ jobs:
           echo "TAPE=$TAPE_DIR" >> "$GITHUB_ENV"
           echo "Using tape files from: $TAPE_DIR"
 
-          # apply.sh expects to be run from the repository root.
+          # The patch script expects to run from the repository root.
           bash "$TAPE_DIR/apply.sh"
 
       - name: Show patch failure logs
@@ -66,10 +69,12 @@ jobs:
         run: |
           shopt -s nullglob
           logs=(/tmp/tape_patch_*.log)
+
           if (( ${#logs[@]} == 0 )); then
             echo "No patch logs found."
             exit 0
           fi
+
           for file in "${logs[@]}"; do
             echo "=== $file"
             cat "$file"
@@ -81,6 +86,7 @@ jobs:
           if [[ ! -f streaming-keys.ini && -f streaming-keys.ini.example ]]; then
             cp streaming-keys.ini.example streaming-keys.ini
           fi
+
           python3 tools/seal_streamkeys.py seal \
             || echo "Streaming-key sealing did not run; continuing."
 
@@ -103,9 +109,11 @@ jobs:
         run: |
           build_dir="sonix-player/tmp/rbdev-build"
           log_file="$(ls -t "$build_dir"/*.log 2>/dev/null | head -1 || true)"
+
           echo "Newest compiler log: ${log_file:-none found}"
           if [[ -n "$log_file" ]]; then
             tail -n 70 "$log_file" || true
+            echo "Lines containing errors:"
             grep -ni "error" "$log_file" | tail -15 || true
           fi
 
@@ -119,13 +127,15 @@ jobs:
             sonix-player/audio-target
           key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      -       - name: Download the original HiBy R1 firmware
+      - name: Download the original HiBy R1 firmware
         env:
           R1_STOCK_FIRMWARE_URL: ${{ vars.R1_STOCK_FIRMWARE_URL }}
         shell: bash
         run: |
-          if [[ -z "$R1_STOCK_FIRMWARE_URL" ]]; then
-            echo "ERROR: Set the repository variable R1_STOCK_FIRMWARE_URL to HiBy's direct stock firmware download URL."
+          set -euo pipefail
+
+          if [[ -z "${R1_STOCK_FIRMWARE_URL:-}" ]]; then
+            echo "ERROR: Set the repository Actions variable R1_STOCK_FIRMWARE_URL to a direct HiBy stock firmware download URL."
             exit 1
           fi
 
@@ -135,25 +145,25 @@ jobs:
             --output sonix-packer/r1_original.upt
 
           if [[ ! -s sonix-packer/r1_original.upt ]]; then
-            echo "ERROR: The stock firmware download is empty."
+            echo "ERROR: The original firmware download is empty."
             exit 1
           fi
 
-          echo "Downloaded original R1 firmware:"
+          echo "Downloaded the original R1 firmware:"
           ls -lh sonix-packer/r1_original.upt
 
-          mv "${images[0]}" sonix-packer/r1_original.upt
-
-      - name: Prepare and pack the R1 firmware
+      - name: Pack the R1 firmware
         shell: bash
         run: |
+          set -euo pipefail
+
           cp sonix-player/sonix_player sonix-packer/sonix_player
           cp sonix-player/sonix_launch sonix-packer/sonix_launch
 
           bash sonix-packer/sonix_firmware_packer.sh
 
-          if [[ ! -f sonix-packer/r1.upt ]]; then
-            echo "ERROR: The firmware packer did not create sonix-packer/r1.upt."
+          if [[ ! -s sonix-packer/r1.upt ]]; then
+            echo "ERROR: The packer did not create sonix-packer/r1.upt."
             exit 1
           fi
 
