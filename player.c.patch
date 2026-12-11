@@ -1,6 +1,8 @@
---- sonix-player/src/gui/nowplaying/player.c	2026-11-26 23:38:02.000000000 +1100
-+++ ../../proj/sonix-player/src/gui/nowplaying/player.c	2026-12-09 09:57:04.713968858 +1100
-@@ -44,6 +44,7 @@
+diff --git sonix-player/src/gui/nowplaying/player.c sonix-player/src/gui/nowplaying/player.c
+index d587c8d..3e0e753 100755
+--- sonix-player/src/gui/nowplaying/player.c
++++ sonix-player/src/gui/nowplaying/player.c
+@@ -45,6 +45,7 @@
  #include "src/system/library/lyrics.h"
  #include "src/system/device/led.h"
  #include "src/system/playback/playlist.h"
@@ -8,7 +10,7 @@
  #include "src/system/streaming/podcast.h"
  #include "src/system/streaming/podcastcache.h"
  #include "src/system/streaming/podcastsubs.h"
-@@ -703,6 +704,7 @@
+@@ -705,6 +706,7 @@ static sleeptimer_kind_t sleeptimer_kind_playing(void) {
  
  static void apply_playback_status(audio_status_t status) {
  	bool playing = (status == AUDIO_STATUS_PLAYING);
@@ -16,7 +18,7 @@
  
  	// The glyph is the accent colour, always: play and pause are the same
  	// control in two states. Only the disc under it changes (see
-@@ -1447,6 +1449,10 @@
+@@ -1460,6 +1462,10 @@ static void lyrics_fill(void) {
  	if (!lyrics_view) {
  		return;
  	}
@@ -27,7 +29,7 @@
  	lv_obj_clean(lyrics_view);
  	lyrics_pad();
  	lyrics_lit = -1;
-@@ -3436,6 +3442,7 @@
+@@ -3676,6 +3682,7 @@ static void apply_cover_result(void) {
  		}
  		album_tone = tone ? cover_tone_stretched(tone) : 0;
  		paint_alt_tint();
@@ -35,18 +37,18 @@
  
  		// The words' background, ready before they are pulled in.
  		lyrics_bg_prepare();
-@@ -3444,6 +3451,7 @@
+@@ -3684,6 +3691,7 @@ static void apply_cover_result(void) {
  		lv_obj_invalidate(player_menu);
  	}
  	if (!has_cover) {
 +		tape_set_cover(NULL, 0);
+ 		apply_cover_preview(); // a prepared thumbnail can still survive a failed full decode
+ 		cover_show();
  		cover_shown_id = 0; // nothing to compare the next track against
- 		lyrics_bg_forget(); // no picture, nothing to blur
- 	}
-@@ -3528,6 +3536,38 @@
- // Refreshes the now-playing info (title + artist) from the current
- // device state and resets the per-track length cache. Used both when the user
- // picks a file and when playback auto-advances to a new track.
+@@ -3796,6 +3804,34 @@ static void collect_radio_favicon(void) {
+ 	if (finished) radio_favicon_pending = false;
+ }
+ 
 +// The label on the tape: title, artist, album and the place in the queue.
 +static void tape_sync_track(const device_state_t *state) {
 +	if (!tape_ready()) {
@@ -55,22 +57,18 @@
 +	int index = 0, count = 0;
 +	player_queue_position(&index, &count);
 +	if (state->live) {
-+		tape_lyrics_show(false); // a station has no words to show
++		tape_lyrics_show(false);
 +		tape_track_file(NULL);
 +		tape_set_track(state->metadata.title, state->metadata.artist, "", 0, 0, true);
 +		return;
 +	}
 +	const char *file = state->current_file;
-+	// First, so a cover the tape already has goes up with the title.
 +	tape_track_file(file);
 +	const char *slash = strrchr(file, '/');
 +	const char *title = state->metadata.title[0] ? state->metadata.title : (slash ? slash + 1 : file);
 +	if (!file[0]) {
 +		title = tr("player_no_track_loaded");
 +	}
-+	// The track's own number on the album, as a printed label would have it;
-+	// out of how many only when the queue could be that album. Without a
-+	// number, the place in the queue.
 +	if (state->metadata.track_number > 0) {
 +		int queue = count;
 +		index = state->metadata.track_number;
@@ -79,18 +77,18 @@
 +	tape_set_track(title, metadata_shown_artist(&state->metadata), state->metadata.album, index, count, false);
 +}
 +
+ // Refresh the title, controls and artwork after the playback source changes.
  static void refresh_now_playing(void) {
  	current_total_length = 0; // unknown until the playback thread reports it
- 
-@@ -3568,6 +3608,7 @@
+@@ -3837,6 +3873,7 @@ static void refresh_now_playing(void) {
  
  		update_fav_button();
  		update_format_label(&state);
 +		tape_sync_track(&state);
  
- 		// The artwork is the station's own icon, downloaded when it started.
- 		// An empty path simply leaves the radio placeholder up.
-@@ -3588,6 +3629,7 @@
+ 		if (cover_shown_path[0]) refresh_cover("");
+ 		cover_show();
+@@ -3860,6 +3897,7 @@ static void refresh_now_playing(void) {
  	update_fav_button();
  	update_format_label(&state);
  	update_qobuz_badge();
@@ -98,15 +96,15 @@
  
  	lyrics_request(&state);
  
-@@ -3607,6 +3649,7 @@
+@@ -3879,6 +3917,7 @@ static void refresh_live_texts(const device_state_t *state) {
  	alt_pills_sync();
  	update_fav_button();
  	update_format_label(state);
 +	tape_sync_track(state);
  
- 	if (strcmp(cover_shown_path, state->live_cover) != 0) {
- 		refresh_cover(state->live_cover);
-@@ -4086,6 +4129,7 @@
+ 	update_radio_favicon(state->live_cover);
+ 	radio_station_t station;
+@@ -4355,6 +4394,7 @@ static void update_repeat_button(void) {
  	lv_image_set_src(repeat_btn_icon, icon);
  	lv_obj_set_style_image_recolor(repeat_btn_icon, color, 0);
  	lv_obj_set_style_image_recolor_opa(repeat_btn_icon, LV_OPA_COVER, 0);
@@ -114,7 +112,7 @@
  }
  
  // Called when the current track finished on its own: advances the folder queue
-@@ -4193,12 +4237,16 @@
+@@ -4468,12 +4508,16 @@ static void update_progress(void) {
  	smooth_timer_sync();
  
  	set_progress_label(state.progress_current_secs, current_total_length);
@@ -131,7 +129,7 @@
  	apply_playback_status(state.status);
  	// Asked every poll rather than only on a track change: the answer comes
  	// from the audiobook index, which a scan finishing can change under a
-@@ -4469,7 +4517,7 @@
+@@ -4747,7 +4791,7 @@ static void book_summary_action(void *user) {
  
  // The overflow button: the book's menu on a book, the episode queue on a
  // podcast, the track menu on anything else.
@@ -140,7 +138,7 @@
  	if (audiobook_mode) {
  		static const popover_item_t BOOK_ITEMS[] = {
  			{"chapters", book_chapters_action, NULL},
-@@ -4477,7 +4525,7 @@
+@@ -4755,7 +4799,7 @@ static void more_btn_event_cb(lv_event_t *e) {
  			{"bookmarks", book_bookmarks_action, NULL},
  			{"audiobook_summary", book_summary_action, NULL},
  		};
@@ -149,7 +147,7 @@
  		return;
  	}
  	// A podcast has no chapters: it has episodes, and the episodes are already
-@@ -4486,7 +4534,62 @@
+@@ -4764,7 +4808,62 @@ static void more_btn_event_cb(lv_event_t *e) {
  		trackmenu_open_queue();
  		return;
  	}
@@ -199,7 +197,7 @@
 +	progress_anchor_secs = seconds;
 +	progress_anchor_tick = lv_tick_get();
 +	tape_set_progress(seconds, current_total_length);
- }
++}
 +
 +// The tape was just switched on in Settings: everything it shows, again.
 +static void tape_resync(void) {
@@ -210,10 +208,10 @@
 +	tape_set_progress(state.progress_current_secs, current_total_length);
 +	tape_modes_refresh();
 +	tape_set_cover(current_cover.pixels ? &current_cover : NULL, current_cover.pixels ? album_tone : 0);
-+}
+ }
  
  // Steps to the next playback mode: normal, loop the queue, loop the track,
-@@ -4566,6 +4669,9 @@
+@@ -4844,6 +4943,9 @@ static void smooth_timer_cb(lv_timer_t *timer) {
  	}
  	wave_preview(seconds);
  	lyrics_follow(seconds);
@@ -223,7 +221,7 @@
  }
  
  static void progress_slider_timer_cb(lv_timer_t *timer) {
-@@ -5671,6 +5777,24 @@
+@@ -6004,6 +6106,24 @@ void player_init(gui_config_t *cfg) {
  
  	lyrics_build();
  
