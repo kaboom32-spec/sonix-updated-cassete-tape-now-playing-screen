@@ -201,9 +201,9 @@ OPUSFILE_SRC = $(CURDIR)/opusfile-$(OPUSFILE_VER)
 OPUSFILE_LIB = $(AUDIO_PREFIX)/lib/libopusfile.a
 
 WAVPACK_VER = 5.6.0
-WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.bz2
-WAVPACK_URL = https://www.wavpack.com/$(WAVPACK_TARBALL)
-WAVPACK_URL_MIRROR = https://github.com/dbry/WavPack/releases/download/$(WAVPACK_VER)/$(WAVPACK_TARBALL)
+WAVPACK_TARBALL = wavpack-$(WAVPACK_VER).tar.xz
+WAVPACK_URL = https://github.com/dbry/WavPack/releases/download/$(WAVPACK_VER)/$(WAVPACK_TARBALL)
+WAVPACK_URL_MIRROR = https://mirror4.lzu.edu.cn/buildroot/wavpack/$(WAVPACK_TARBALL)
 WAVPACK_SRC = $(CURDIR)/wavpack-$(WAVPACK_VER)
 WAVPACK_LIB = $(AUDIO_PREFIX)/lib/libwavpack.a
 
@@ -516,7 +516,7 @@ $(WAVPACK_LIB): $(CROSS_CC)
 	@if [ ! -f $(WAVPACK_TARBALL) ]; then \
 		wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL) || wget -O $(WAVPACK_TARBALL) $(WAVPACK_URL_MIRROR); \
 	fi
-	rm -rf $(WAVPACK_SRC) && tar xf $(WAVPACK_TARBALL)
+	echo "af8035f457509c3d338b895875228a9b81de276c88c79bb2d3e31d9b605da9a9  $(WAVPACK_TARBALL)" | sha256sum -c - && rm -rf $(WAVPACK_SRC) && tar xf $(WAVPACK_TARBALL)
 	cd $(WAVPACK_SRC) && $(CROSS_PATH) ./configure $(CROSS_COMMON) \
 		--disable-apps --disable-man --disable-asm \
 		--enable-dsd --enable-legacy --without-libiconv-prefix \
