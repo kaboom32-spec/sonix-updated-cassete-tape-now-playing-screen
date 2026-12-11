@@ -34,7 +34,7 @@ jobs:
             libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3 \
             libtool libtool-bin autoconf automake m4 gettext help2man gawk curl zlib1g-dev \
             libisl-dev libncurses-dev python-is-python3 libglib2.0-dev libglib2.0-dev-bin \
-            libffi-dev libpcre3-dev xsltproc gtk-doc-tools
+            libffi-dev libpcre3-dev xsltproc gtk-doc-tools p7zip-full
 
       - name: Find and apply the tape patch
         shell: bash
@@ -127,7 +127,7 @@ jobs:
             sonix-player/audio-target
           key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      - name: Download the original HiBy R1 firmware
+      - name: Download and validate original HiBy R1 firmware
         env:
           R1_STOCK_FIRMWARE_URL: ${{ vars.R1_STOCK_FIRMWARE_URL }}
         shell: bash
@@ -135,21 +135,63 @@ jobs:
           set -euo pipefail
 
           if [[ -z "${R1_STOCK_FIRMWARE_URL:-}" ]]; then
-            echo "ERROR: Set the repository Actions variable R1_STOCK_FIRMWARE_URL to a direct HiBy stock firmware download URL."
+            echo "ERROR: Set the repository Actions variable R1_STOCK_FIRMWARE_URL to HiBy's direct firmware download link."
             exit 1
           fi
 
-          mkdir -p sonix-packer
+          download_file="/tmp/hiby-r1-download"
+          extract_dir="/tmp/hiby-r1-extract"
+          mkdir -p "$extract_dir" sonix-packer
+
           curl --fail --location --retry 3 \
             "$R1_STOCK_FIRMWARE_URL" \
-            --output sonix-packer/r1_original.upt
+            --output "$download_file"
 
-          if [[ ! -s sonix-packer/r1_original.upt ]]; then
-            echo "ERROR: The original firmware download is empty."
-            exit 1
+          echo "Downloaded file:"
+          ls -lh "$download_file"
+          file "$download_file"
+
+          find_usable_upt() {
+            local candidate listing
+            while IFS= read -r -d '' candidate; do
+              if ! 7z t "$candidate" >/dev/null 2>&1; then
+                continue
+              fi
+
+              listing="$(7z l "$candidate" 2>/dev/null || true)"
+              if grep -qE '(^|[ /])ota_v0/' <<< "$listing"; then
+                cp "$candidate" sonix-packer/r1_original.upt
+                return 0
+              fi
+            done < <(find "$1" -type f -iname '*.upt' -print0)
+
+            return 1
+          }
+
+          # First handle a direct .upt download.
+          if 7z t "$download_file" >/dev/null 2>&1; then
+            listing="$(7z l "$download_file" 2>/dev/null || true)"
+            if grep -qE '(^|[ /])ota_v0/' <<< "$listing"; then
+              cp "$download_file" sonix-packer/r1_original.upt
+            fi
           fi
 
-          echo "Downloaded the original R1 firmware:"
+          # Otherwise, try extracting a ZIP package that contains the .upt.
+          if [[ ! -s sonix-packer/r1_original.upt ]]; then
+            if ! 7z x "$download_file" "-o$extract_dir" -y; then
+              echo "ERROR: The URL did not return a readable firmware archive."
+              echo "Set R1_STOCK_FIRMWARE_URL to the direct HiBy firmware file download link."
+              exit 1
+            fi
+
+            if ! find_usable_upt "$extract_dir"; then
+              echo "ERROR: No usable R1 .upt containing ota_v0/ was found in the download."
+              echo "The link may point to a webpage, the wrong model, or an incompatible firmware package."
+              exit 1
+            fi
+          fi
+
+          echo "Validated original R1 firmware:"
           ls -lh sonix-packer/r1_original.upt
 
       - name: Pack the R1 firmware
