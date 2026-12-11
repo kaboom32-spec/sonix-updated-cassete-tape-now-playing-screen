@@ -317,6 +317,11 @@ build_one() {
 	7z x "$SOURCE_UPT" -o"$WORK_DIR" -y > /dev/null
 
 	[ -d "$OTA_DIR" ] || die "there is no ota_v0 folder inside the .upt: not a firmware of this kind."
+	COMPAT_FILE="$OTA_DIR/ota_compatibility.in"
+	[ -f "$COMPAT_FILE" ] || die "the base firmware has no ota_compatibility.in; refusing to build an image for a HiBy R1 2.0 unit."
+	grep -Fxq 'compatibility=hiby_r1_x1600_auto_rf_auto' "$COMPAT_FILE" ||
+		die "the base firmware does not declare HiBy R1 2.0 compatibility."
+	say "    HiBy R1 2.0 compatibility marker found"
 
 	say "    Joining the rootfs chunks..."
 	( cd "$OTA_DIR" && cat rootfs.squashfs.* ) > "$MERGED_SQUASHFS"
@@ -661,6 +666,13 @@ build_one() {
 	ORIGINAL_SUM="$(get_md5 "$ROOTFS_NEW")"
 	SIZE="$(get_size "$ROOTFS_NEW")"
 	say "    rootfs.squashfs: $SIZE bytes, md5 $ORIGINAL_SUM"
+	STOCK_ROOTFS_SIZE="$(grep -A 3 'img_name=rootfs.squashfs' "$OTA_DIR/ota_update.in" | grep 'img_size' | cut -d= -f2 | tr -d '\r ')"
+	[ -n "$STOCK_ROOTFS_SIZE" ] || die "cannot read the stock rootfs size from ota_update.in."
+	if [ "$SIZE" -gt "$STOCK_ROOTFS_SIZE" ]; then
+		warn "new rootfs ($SIZE bytes) is larger than the stock payload ($STOCK_ROOTFS_SIZE bytes); this is not a partition-capacity measurement."
+	else
+		say "    rootfs is within the stock payload size ($STOCK_ROOTFS_SIZE bytes)"
+	fi
 
 	step "[$MODEL_NAME] updating ota_update.in"
 	if [ -f "$KERNEL_NEW" ]; then
