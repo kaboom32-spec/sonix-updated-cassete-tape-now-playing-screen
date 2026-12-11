@@ -1,18 +1,16 @@
-name: Build R1 with the tape screen
+name: Build R1 tape screen from HiBy 2.0
 
 on:
   workflow_dispatch:
   push:
     paths:
       - ".github/workflows/main.yml"
-      - "tape-alt.zip"
+      - "apply.sh"
+      - "*.patch"
+      - "src/**"
+      - "assets/**"
       - "sonix-player/**"
       - "sonix-packer/**"
-      - "assets/**"
-      - "src/**"
-      - "*.patch"
-      - "apply.sh"
-      - "lang_add.sh"
 
 permissions:
   contents: write
@@ -30,55 +28,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential git pkg-config wget texinfo bison flex patch unzip xz-utils bzip2 \
+            p7zip-full squashfs-tools genisoimage \
             libsdl2-dev libfreetype-dev libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
-            libgmp-dev libmpfr-dev libmpc-dev squashfs-tools genisoimage python3 \
-            libtool libtool-bin autoconf automake m4 gettext help2man gawk curl zlib1g-dev \
-            libisl-dev libncurses-dev python-is-python3 libglib2.0-dev libglib2.0-dev-bin \
-            libffi-dev libpcre3-dev xsltproc gtk-doc-tools p7zip-full
+            libgmp-dev libmpfr-dev libmpc-dev libtool libtool-bin autoconf automake m4 gettext \
+            help2man gawk curl zlib1g-dev libisl-dev libncurses-dev python3 python-is-python3 \
+            libglib2.0-dev libglib2.0-dev-bin libffi-dev libpcre3-dev xsltproc gtk-doc-tools
 
-      - name: Find and apply the tape patch
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          mkdir -p /tmp/tape-unz
-          if [[ -f tape-alt.zip ]]; then
-            unzip -q -o tape-alt.zip -d /tmp/tape-unz
-          fi
-
-          APPLY="$(find /tmp/tape-unz . \
-            -name apply.sh \
-            -not -path './.git/*' \
-            -print -quit 2>/dev/null || true)"
-
-          if [[ -z "$APPLY" ]]; then
-            echo "ERROR: Could not find the tape apply.sh script."
-            exit 1
-          fi
-
-          TAPE_DIR="$(dirname "$APPLY")"
-          echo "TAPE=$TAPE_DIR" >> "$GITHUB_ENV"
-          echo "Using tape files from: $TAPE_DIR"
-
-          # The patch script expects to run from the repository root.
-          bash "$TAPE_DIR/apply.sh"
-
-      - name: Show patch failure logs
-        if: failure()
-        shell: bash
-        run: |
-          shopt -s nullglob
-          logs=(/tmp/tape_patch_*.log)
-
-          if (( ${#logs[@]} == 0 )); then
-            echo "No patch logs found."
-            exit 0
-          fi
-
-          for file in "${logs[@]}"; do
-            echo "=== $file"
-            cat "$file"
-          done
+      - name: Apply the tape screen patches
+        run: bash ./apply.sh
 
       - name: Prepare streaming keys
         working-directory: sonix-player
@@ -86,9 +43,7 @@ jobs:
           if [[ ! -f streaming-keys.ini && -f streaming-keys.ini.example ]]; then
             cp streaming-keys.ini.example streaming-keys.ini
           fi
-
-          python3 tools/seal_streamkeys.py seal \
-            || echo "Streaming-key sealing did not run; continuing."
+          python3 tools/seal_streamkeys.py seal || true
 
       - name: Restore compiler cache
         id: toolcache
@@ -98,24 +53,10 @@ jobs:
             sonix-player/rockbox-toolchain
             sonix-player/freetype-target
             sonix-player/audio-target
-          key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
+          key: sonix-r1-target-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      - name: Build the player
+      - name: Build Sonix player
         run: make -C sonix-player target -j"$(nproc)"
-
-      - name: Show compiler build log on failure
-        if: failure()
-        shell: bash
-        run: |
-          build_dir="sonix-player/tmp/rbdev-build"
-          log_file="$(ls -t "$build_dir"/*.log 2>/dev/null | head -1 || true)"
-
-          echo "Newest compiler log: ${log_file:-none found}"
-          if [[ -n "$log_file" ]]; then
-            tail -n 70 "$log_file" || true
-            echo "Lines containing errors:"
-            grep -ni "error" "$log_file" | tail -15 || true
-          fi
 
       - name: Save compiler cache
         if: success() && steps.toolcache.outputs.cache-hit != 'true'
@@ -125,97 +66,44 @@ jobs:
             sonix-player/rockbox-toolchain
             sonix-player/freetype-target
             sonix-player/audio-target
-          key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
+          key: sonix-r1-target-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      - name: Download and validate original HiBy R1 firmware
+      - name: Download official HiBy R1 firmware 2.0
         env:
           R1_STOCK_FIRMWARE_URL: ${{ vars.R1_STOCK_FIRMWARE_URL }}
         shell: bash
         run: |
-          set -euo pipefail
+          # Default is HiBy's direct official 2.0 .upt URL. A repository
+          # Actions variable may override it, but must also point to an R1 2.0 .upt.
+          URL="${R1_STOCK_FIRMWARE_URL:-https://oss.hiby.com/HiBy%20R1/en-us/2.0/17918591029925z1p5n0e9d5j4r1m4n6.upt}"
+          mkdir -p sonix-packer
+          curl --fail --location --retry 3 --retry-all-errors "$URL" \
+            --output sonix-packer/r1_original.upt
+          test -s sonix-packer/r1_original.upt
+          7z t sonix-packer/r1_original.upt
+          echo "Downloaded stock firmware: $URL"
 
-          if [[ -z "${R1_STOCK_FIRMWARE_URL:-}" ]]; then
-            echo "ERROR: Set the repository Actions variable R1_STOCK_FIRMWARE_URL to HiBy's direct firmware download link."
-            exit 1
-          fi
-
-          download_file="/tmp/hiby-r1-download"
-          extract_dir="/tmp/hiby-r1-extract"
-          mkdir -p "$extract_dir" sonix-packer
-
-          curl --fail --location --retry 3 \
-            "$R1_STOCK_FIRMWARE_URL" \
-            --output "$download_file"
-
-          echo "Downloaded file:"
-          ls -lh "$download_file"
-          file "$download_file"
-
-          find_usable_upt() {
-            local candidate listing
-            while IFS= read -r -d '' candidate; do
-              if ! 7z t "$candidate" >/dev/null 2>&1; then
-                continue
-              fi
-
-              listing="$(7z l "$candidate" 2>/dev/null || true)"
-              if grep -qE '(^|[ /])ota_v0/' <<< "$listing"; then
-                cp "$candidate" sonix-packer/r1_original.upt
-                return 0
-              fi
-            done < <(find "$1" -type f -iname '*.upt' -print0)
-
-            return 1
-          }
-
-          # First handle a direct .upt download.
-          if 7z t "$download_file" >/dev/null 2>&1; then
-            listing="$(7z l "$download_file" 2>/dev/null || true)"
-            if grep -qE '(^|[ /])ota_v0/' <<< "$listing"; then
-              cp "$download_file" sonix-packer/r1_original.upt
-            fi
-          fi
-
-          # Otherwise, try extracting a ZIP package that contains the .upt.
-          if [[ ! -s sonix-packer/r1_original.upt ]]; then
-            if ! 7z x "$download_file" "-o$extract_dir" -y; then
-              echo "ERROR: The URL did not return a readable firmware archive."
-              echo "Set R1_STOCK_FIRMWARE_URL to the direct HiBy firmware file download link."
-              exit 1
-            fi
-
-            if ! find_usable_upt "$extract_dir"; then
-              echo "ERROR: No usable R1 .upt containing ota_v0/ was found in the download."
-              echo "The link may point to a webpage, the wrong model, or an incompatible firmware package."
-              exit 1
-            fi
-          fi
-
-          echo "Validated original R1 firmware:"
-          ls -lh sonix-packer/r1_original.upt
-
-      - name: Pack the R1 firmware
+      - name: Assemble firmware from the official base
         shell: bash
         run: |
-          set -euo pipefail
-
-          cp sonix-player/sonix_player sonix-packer/sonix_player
-          cp sonix-player/sonix_launch sonix-packer/sonix_launch
-
-          bash sonix-packer/sonix_firmware_packer.sh
-
-          if [[ ! -s sonix-packer/r1.upt ]]; then
-            echo "ERROR: The packer did not create sonix-packer/r1.upt."
-            exit 1
-          fi
-
+          install -m 755 sonix-player/sonix_player sonix-packer/sonix_player
+          install -m 755 sonix-player/sonix_launch sonix-packer/sonix_launch
+          (cd sonix-packer && bash ./sonix_firmware_packer.sh)
+          test -s sonix-packer/r1.upt
           mkdir -p out
-          cp sonix-packer/r1.upt out/r1.upt
+          cp sonix-packer/r1.upt out/r1-tape-r1-2.0.upt
+          verify_dir="$(mktemp -d)"
+          trap 'rm -rf "$verify_dir"' EXIT
+          7z x out/r1-tape-r1-2.0.upt -o"$verify_dir" -y >/dev/null
+          grep -Fxq 'compatibility=hiby_r1_x1600_auto_rf_auto' \
+            "$verify_dir/ota_v0/ota_compatibility.in"
 
-      - name: Publish firmware
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "tape-${{ github.run_number }}" out/r1.upt \
-            --title "R1 with the tape screen (build ${{ github.run_number }})" \
-            --notes "Copy r1.upt to the root of the R1 SD card and update from the player. Tape Now Playing is under Settings > Appearance."
+      # Keep the build available for inspection, but do not auto-publish an
+      # untested firmware image as a release.
+      - name: Upload build for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: r1-tape-hiby-2.0-candidate
+          path: out/r1-tape-r1-2.0.upt
+          if-no-files-found: error
+          retention-days: 14
