@@ -4,7 +4,14 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - ".github/workflows/build-tape.yml"
+      - ".github/workflows/main.yml"
+      - "tape-alt.zip"
+      - "tape-alt/**"
+      - "sonix-player/**"
+      - "sonix-packer/**"
+      - "apply.sh"
+      - "*.patch"
+      - "lang_add.sh"
 
 permissions:
   contents: write
@@ -17,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install tools
+      - name: Install build tools
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -28,15 +35,10 @@ jobs:
             libisl-dev libncurses-dev python-is-python3 libglib2.0-dev libglib2.0-dev-bin \
             libffi-dev libpcre3-dev xsltproc gtk-doc-tools
 
-      - name: Find the tape files
+      - name: Find and apply the tape patch
         shell: bash
         run: |
-          echo "--- repository root:"
-          ls -la
-
-          rm -rf /tmp/tape-unz
           mkdir -p /tmp/tape-unz
-
           if [[ -f tape-alt.zip ]]; then
             unzip -q -o tape-alt.zip -d /tmp/tape-unz
           fi
@@ -47,39 +49,31 @@ jobs:
             -print -quit 2>/dev/null || true)"
 
           if [[ -z "$APPLY" ]]; then
-            echo "ERROR: apply.sh was not found. Repository files:"
-            find . -maxdepth 3 -not -path './.git/*' | head -80
+            echo "ERROR: Could not find the tape apply.sh script."
             exit 1
           fi
 
           TAPE_DIR="$(dirname "$APPLY")"
           echo "TAPE=$TAPE_DIR" >> "$GITHUB_ENV"
-          echo "Tape files are in: $TAPE_DIR"
-          cat "$TAPE_DIR/VERSION" || true
+          echo "Using tape files from: $TAPE_DIR"
 
-      - name: Add the tape screen to the source
-        run: bash "$TAPE/apply.sh"
+          # apply.sh expects to be run from the repository root.
+          bash "$TAPE_DIR/apply.sh"
 
-      - name: Show why a patch did not fit
+      - name: Show patch failure logs
         if: failure()
         shell: bash
         run: |
           shopt -s nullglob
           logs=(/tmp/tape_patch_*.log)
-
           if (( ${#logs[@]} == 0 )); then
-            echo "No patch logs found; the failure happened earlier."
+            echo "No patch logs found."
             exit 0
           fi
-
           for file in "${logs[@]}"; do
             echo "=== $file"
             cat "$file"
           done
-
-      - name: How the Makefile finds its source files
-        run: |
-          grep -n -E 'wildcard|find |SRCS|SOURCES' sonix-player/Makefile | head -20 || true
 
       - name: Prepare streaming keys
         working-directory: sonix-player
@@ -87,11 +81,10 @@ jobs:
           if [[ ! -f streaming-keys.ini && -f streaming-keys.ini.example ]]; then
             cp streaming-keys.ini.example streaming-keys.ini
           fi
-
           python3 tools/seal_streamkeys.py seal \
-            || echo "Sealing did not run; continuing in case the build does not need it."
+            || echo "Streaming-key sealing did not run; continuing."
 
-      - name: Restore the saved compiler
+      - name: Restore compiler cache
         id: toolcache
         uses: actions/cache/restore@v4
         with:
@@ -104,22 +97,20 @@ jobs:
       - name: Build the player
         run: make -C sonix-player target -j"$(nproc)"
 
-      - name: Show why the compiler build failed
+      - name: Show compiler build log on failure
         if: failure()
         shell: bash
         run: |
           build_dir="sonix-player/tmp/rbdev-build"
           log_file="$(ls -t "$build_dir"/*.log 2>/dev/null | head -1 || true)"
-
-          echo "=== newest compiler log: ${log_file:-none found}"
+          echo "Newest compiler log: ${log_file:-none found}"
           if [[ -n "$log_file" ]]; then
             tail -n 70 "$log_file" || true
-            echo "=== lines containing 'error':"
             grep -ni "error" "$log_file" | tail -15 || true
           fi
 
-      - name: Save the compiler for next time
-        if: success() && steps.toolcache.outputs.cache-hit != 'true' && hashFiles('sonix-player/audio-target/**/libwavpack*.a') != ''
+      - name: Save compiler cache
+        if: success() && steps.toolcache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
@@ -128,39 +119,49 @@ jobs:
             sonix-player/audio-target
           key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      - name: Download the base image
+      - name: Download the base R1 firmware
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          mkdir -p work
-
-          # Omitting the tag selects the latest release.
           gh release view --repo josephmalam/sonix-visualiser \
             --json tagName,publishedAt,assets \
-            --jq '"base release: \(.tagName) \(.publishedAt)", (.assets[] | "  asset: \(.name) \(.size)")'
+            --jq '"Base release: \(.tagName) \(.publishedAt)", (.assets[] | "  asset: \(.name) \(.size)")'
 
           gh release download --repo josephmalam/sonix-visualiser \
             --pattern 'r1*.upt' \
-            --dir work \
+            --dir sonix-packer \
             --clobber
 
           shopt -s nullglob
-          images=(work/r1*.upt)
+          images=(sonix-packer/r1*.upt)
           if (( ${#images[@]} == 0 )); then
-            echo "ERROR: No r1*.upt image was downloaded."
+            echo "ERROR: No r1*.upt base image was downloaded."
             exit 1
           fi
 
-          mv "${images[0]}" work/base.upt
-          git log -1 --format='source commit: %h %cd'
+          mv "${images[0]}" sonix-packer/r1_original.upt
 
-      - name: Build the image
-        run: bash "$TAPE/build_image.sh" work/base.upt
+      - name: Prepare and pack the R1 firmware
+        shell: bash
+        run: |
+          cp sonix-player/sonix_player sonix-packer/sonix_player
+          cp sonix-player/sonix_launch sonix-packer/sonix_launch
 
-      - name: Publish
+          bash sonix-packer/sonix_firmware_packer.sh
+
+          if [[ ! -f sonix-packer/r1.upt ]]; then
+            echo "ERROR: The firmware packer did not create sonix-packer/r1.upt."
+            exit 1
+          fi
+
+          mkdir -p out
+          cp sonix-packer/r1.upt out/r1.upt
+
+      - name: Publish firmware
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "tape-${{ github.run_number }}" out/r1.upt \
             --title "R1 with the tape screen (build ${{ github.run_number }})" \
-            --notes "Copy r1.upt to the root of the R1's SD card and update from the player. Tape Now Playing is under Settings > Appearance."
+            --notes "Copy r1.upt to the root of the R1 SD card and update from the player. Tape Now Playing is under Settings > Appearance."
