@@ -119,26 +119,28 @@ jobs:
             sonix-player/audio-target
           key: sonix-target-deps-v2-${{ hashFiles('sonix-player/rockboxdev/**') }}
 
-      - name: Download the base R1 firmware
+      -       - name: Download the original HiBy R1 firmware
         env:
-          GH_TOKEN: ${{ github.token }}
+          R1_STOCK_FIRMWARE_URL: ${{ vars.R1_STOCK_FIRMWARE_URL }}
         shell: bash
         run: |
-          gh release view --repo josephmalam/sonix-visualiser \
-            --json tagName,publishedAt,assets \
-            --jq '"Base release: \(.tagName) \(.publishedAt)", (.assets[] | "  asset: \(.name) \(.size)")'
-
-          gh release download --repo josephmalam/sonix-visualiser \
-            --pattern 'r1*.upt' \
-            --dir sonix-packer \
-            --clobber
-
-          shopt -s nullglob
-          images=(sonix-packer/r1*.upt)
-          if (( ${#images[@]} == 0 )); then
-            echo "ERROR: No r1*.upt base image was downloaded."
+          if [[ -z "$R1_STOCK_FIRMWARE_URL" ]]; then
+            echo "ERROR: Set the repository variable R1_STOCK_FIRMWARE_URL to HiBy's direct stock firmware download URL."
             exit 1
           fi
+
+          mkdir -p sonix-packer
+          curl --fail --location --retry 3 \
+            "$R1_STOCK_FIRMWARE_URL" \
+            --output sonix-packer/r1_original.upt
+
+          if [[ ! -s sonix-packer/r1_original.upt ]]; then
+            echo "ERROR: The stock firmware download is empty."
+            exit 1
+          fi
+
+          echo "Downloaded original R1 firmware:"
+          ls -lh sonix-packer/r1_original.upt
 
           mv "${images[0]}" sonix-packer/r1_original.upt
 
