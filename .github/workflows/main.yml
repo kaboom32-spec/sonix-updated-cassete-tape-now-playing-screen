@@ -7,7 +7,8 @@ on:
       - main
     paths:
       - "sonix-player/**"
-      - ".github/workflows/build-sonix.yml"
+      - "sonix-packer/**"
+      - ".github/workflows/main.yml"
 
 permissions:
   contents: read
@@ -26,7 +27,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             build-essential git pkg-config wget texinfo bison flex patch \
-            unzip xz-utils bzip2 libsdl2-dev libfreetype-dev \
+            unzip xz-utils bzip2 p7zip-full squashfs-tools genisoimage perl \
+            libsdl2-dev libfreetype-dev \
             libopusfile-dev libwavpack-dev libasound2-dev libwebp-dev \
             libgmp-dev libmpfr-dev libmpc-dev python3 libtool libtool-bin \
             autoconf automake m4 gettext help2man gawk curl zlib1g-dev \
@@ -36,11 +38,29 @@ jobs:
       - name: Build the player
         run: make -C sonix-player target -j"$(nproc)"
 
-      - name: Save the build files
+      - name: Download the stock R1 firmware
+        env:
+          R1_STOCK_FIRMWARE_URL: ${{ vars.R1_STOCK_FIRMWARE_URL }}
+        run: |
+          if [ -z "$R1_STOCK_FIRMWARE_URL" ]; then
+            echo "Set the repository Actions variable R1_STOCK_FIRMWARE_URL to the direct HiBy R1 stock firmware 2.0 download URL."
+            exit 1
+          fi
+          curl --fail --location --retry 3 "$R1_STOCK_FIRMWARE_URL" \
+            --output sonix-packer/r1_original.upt
+          test -s sonix-packer/r1_original.upt
+
+      - name: Pack the R1 firmware image
+        run: |
+          cp sonix-player/sonix_player sonix-packer/sonix_player
+          cp sonix-player/sonix_launch sonix-packer/sonix_launch
+          cd sonix-packer
+          bash ./sonix_firmware_packer.sh
+          test -s r1.upt
+
+      - name: Save the installable R1 firmware
         uses: actions/upload-artifact@v4
         with:
-          name: sonix-r1-player
-          path: |
-            sonix-player/sonix_player
-            sonix-player/sonix_launch
+          name: sonix-r1-firmware
+          path: sonix-packer/r1.upt
           if-no-files-found: error
